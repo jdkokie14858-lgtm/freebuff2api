@@ -194,7 +194,7 @@ export function createFreebuffClient(
   credential: Credential | null = loadCredentials(),
   options: { fetchImpl?: typeof fetch; baseUrl?: string; configDirOverride?: string } = {},
 ): FreebuffClient {
-  if (!credential?.authToken) throw new Error('Freebuff is not signed in. Run \`freebuff login\` first.')
+  if (!credential?.authToken) throw new Error('Freebuff is not signed in. Run `freebuff login` first.')
   const fetchImpl = options.fetchImpl || fetch
   const dir = options.configDirOverride || configDir()
   const host = options.baseUrl || apiBase()
