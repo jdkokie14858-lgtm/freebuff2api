@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: write
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -15,6 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -24,6 +29,22 @@ jobs:
         run: npm run check
       - name: Tests
         run: npm test
+      - name: Publish failure diagnostics
+        if: failure()
+        timeout-minutes: 10
+        run: |
+          git config user.name "ci-debug-bot"
+          git config user.email "actions@users.noreply.github.com"
+          {
+            echo "## Typecheck"
+            npm run check 2>&1 || true
+            echo ""
+            echo "## Tests"
+            npm test 2>&1 || true
+          } > ci-debug.log
+          git add ci-debug.log
+          git commit -m "ci: capture failure diagnostics [skip ci]"
+          git push
 
   docker:
     name: Docker build
