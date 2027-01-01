@@ -18,36 +18,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Install dependencies
         timeout-minutes: 5
-        run: npm install --no-audit --no-fund
+        run: npm install --no-audit --no-fund 2>&1 | tee npm-install.log
       - name: Typecheck
+        id: check
         timeout-minutes: 5
-        run: npm run check
+        run: |
+          set -o pipefail
+          npm run check 2>&1 | tee check.log
       - name: Tests
-        timeout-minutes: 10
-        run: npm test
-      - name: Publish failure diagnostics
-        if: failure()
+        id: test
         timeout-minutes: 10
         run: |
-          git config user.name "ci-debug-bot"
-          git config user.email "actions@users.noreply.github.com"
-          {
-            echo "## Typecheck"
-            npm run check 2>&1 || true
-            echo ""
-            echo "## Tests"
-            timeout 300 npm test 2>&1 || true
-          } > ci-debug.log
-          git add ci-debug.log
-          git commit -m "ci: capture failure diagnostics [skip ci]"
-          git push
+          set -o pipefail
+          npm test 2>&1 | tee tests.log
+      - name: Report failure as annotation
+        if: failure()
+        timeout-minutes: 5
+        run: |
+          npm run check 2>&1 | tail -c 2500 > check2.log || true
+          timeout 240 npm test 2>&1 | tail -c 2500 > tests2.log || true
+          BODY="$(cat check2.log tests2.log 2>/dev/null | tail -c 2500)"
+          BODY="${BODY//'%'/'%25'}"
+          BODY="${BODY//$'\n'/'%0A'}"
+          BODY="${BODY//$'\r'/'%0A'}"
+          echo "::error::TEST JOB FAILURE (tail of check+test output)%0A${BODY:-no output captured}"
 
   docker:
     name: Docker build
@@ -60,12 +59,13 @@ jobs:
         run: |
           set -o pipefail
           docker build --progress=plain -t freebuff2api:ci . 2>&1 | tee docker-build.log
-      - name: Publish docker failure diagnostics
+      - name: Report failure as annotation
         if: failure()
         timeout-minutes: 5
         run: |
-          git config user.name "ci-debug-bot"
-          git config user.email "actions@users.noreply.github.com"
-          git add docker-build.log
-          git commit -m "ci: capture docker build diagnostics [skip ci]"
-          git push
+          BODY="$(grep -iE 'error|failed|E: ' docker-build.log | tail -c 2500)"
+          if [ -z "$BODY" ]; then BODY="$(tail -c 2500 docker-build.log)"; fi
+          BODY="${BODY//'%'/'%25'}"
+          BODY="${BODY//$'\n'/'%0A'}"
+          BODY="${BODY//$'\r'/'%0A'}"
+          echo "::error::DOCKER BUILD FAILURE (relevant log lines)%0A$BODY"
