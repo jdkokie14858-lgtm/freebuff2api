@@ -24,10 +24,13 @@ jobs:
         with:
           node-version: 22
       - name: Install dependencies
+        timeout-minutes: 5
         run: npm install --no-audit --no-fund
       - name: Typecheck
+        timeout-minutes: 5
         run: npm run check
       - name: Tests
+        timeout-minutes: 10
         run: npm test
       - name: Publish failure diagnostics
         if: failure()
@@ -40,7 +43,7 @@ jobs:
             npm run check 2>&1 || true
             echo ""
             echo "## Tests"
-            npm test 2>&1 || true
+            timeout 300 npm test 2>&1 || true
           } > ci-debug.log
           git add ci-debug.log
           git commit -m "ci: capture failure diagnostics [skip ci]"
@@ -51,14 +54,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
       - name: Build image (no push)
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: false
-          load: true
-          tags: freebuff2api:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
+        id: build
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          docker build --progress=plain -t freebuff2api:ci . 2>&1 | tee docker-build.log
+      - name: Publish docker failure diagnostics
+        if: failure()
+        timeout-minutes: 5
+        run: |
+          git config user.name "ci-debug-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add docker-build.log
+          git commit -m "ci: capture docker build diagnostics [skip ci]"
+          git push
