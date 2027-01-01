@@ -9,7 +9,8 @@ WORKDIR /app
 COPY package.json ./
 RUN npm install --no-audit --no-fund
 
-COPY tsconfig.build.json ./
+# Both tsconfig files are required: tsconfig.build.json extends tsconfig.json.
+COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 RUN npx tsc -p tsconfig.build.json
 
