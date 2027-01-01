@@ -5,6 +5,7 @@
   "description": "One-click Docker API for OpenCode on top of the official Freebuff CLI: an OpenAI-compatible endpoint that forwards prompts into the real freebuff CLI.",
   "type": "module",
   "license": "MIT",
+  "author": "jdkokie14858-lgtm",
   "homepage": "https://github.com/jdkokie14858-lgtm/freebuff2api#readme",
   "repository": {
     "type": "git",
