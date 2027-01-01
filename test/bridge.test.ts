@@ -27,7 +27,7 @@ const { FALLBACK_MODELS } = await import('../src/models.js')
 
 const API_KEY = 'test-bridge-key'
 let baseUrl = ''
-let close: () => Promise<void>
+let close: () => Promise<void> = async () => {}
 
 before(async () => {
   const bridge = await createBridge({ port: 0, host: '127.0.0.1', apiKey: API_KEY })
