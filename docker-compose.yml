@@ -1,0 +1,52 @@
+# One-click API for OpenCode on top of the official Freebuff CLI.
+#
+# Usage:
+#   cp .env.example .env            # optional: put FREEBUFF_AUTH_TOKEN there
+#   docker compose up -d
+#   docker compose logs -f          # shows the generated API key
+#
+# After the first start, the OpenCode provider config and the API key appear
+# in ./data/opencode/ (see HOW-TO-CONNECT.txt there).
+
+name: freebuff2api
+
+services:
+  freebuff2api:
+    # Built from this directory by CI, or build it yourself:
+    #   docker compose up -d --build
+    image: ghcr.io/jdkokie14858-lgtm/freebuff2api:latest
+    build: .
+    container_name: freebuff2api
+    restart: unless-stopped
+    ports:
+      - "${FREEBUFF2API_PORT:-8080}:8080"
+    environment:
+      # --- Connecting the Freebuff account (pick ONE option) ---
+      #
+      # Option A (simplest): paste the auth token from a machine where you
+      # already ran `freebuff login`. It is the "authToken" field inside
+      # ~/.config/manicode/credentials.json on that machine.
+      FREEBUFF_AUTH_TOKEN: "${FREEBUFF_AUTH_TOKEN:-}"
+
+      # Option B: mount an already signed-in CLI config directory instead.
+      # Comment out the token above, then uncomment the second volume below.
+      #
+      # Option C: log in interactively once:
+      #   docker compose run --rm freebuff2api freebuff login
+      # (the credential is persisted on the ./data volume)
+
+      # --- Bridge settings (defaults are fine) ---
+      FREEBUFF_API_KEY: "${FREEBUFF_API_KEY:-}"          # empty = generated on first start
+      FREEBUFF_PUBLIC_BASE_URL: "${FREEBUFF_PUBLIC_BASE_URL:-http://127.0.0.1:8080/v1}"
+      FREEBUFF_CLI_TIMEOUT_MS: "${FREEBUFF_CLI_TIMEOUT_MS:-300000}"
+      FREEBUFF_NO_ATTRIBUTION: "${FREEBUFF_NO_ATTRIBUTION:-1}"
+      FREEBUFF_CLI_DEBUG: "${FREEBUFF_CLI_DEBUG:-0}"
+    volumes:
+      - ./data:/data
+      # Option B: reuse the host's signed-in config (read-only is enough):
+      # - ${HOME}/.config/manicode:/data/freebuff-config:ro
+      # The CLI's working directory (kept empty; it is indexed on launch):
+      - freebuff2api-workspace:/workspace
+
+volumes:
+  freebuff2api-workspace:
