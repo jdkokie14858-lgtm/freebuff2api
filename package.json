@@ -1,0 +1,39 @@
+{
+  "name": "freebuff2api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "One-click Docker API for OpenCode on top of the official Freebuff CLI: an OpenAI-compatible endpoint that forwards prompts into the real freebuff CLI.",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://github.com/jdkokie14858-lgtm/freebuff2api#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jdkokie14858-lgtm/freebuff2api.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jdkokie14858-lgtm/freebuff2api/issues"
+  },
+  "keywords": [
+    "freebuff",
+    "opencode",
+    "openai-compatible",
+    "docker",
+    "cli",
+    "proxy",
+    "llm"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "test": "tsx --test test/*.test.ts",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "tsx": "^4.23.0",
+    "typescript": "^5.9.0"
+  }
+}
