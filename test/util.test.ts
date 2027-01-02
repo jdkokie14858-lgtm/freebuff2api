@@ -11,8 +11,10 @@ import {
   parseBody,
   promptFromMessages,
   requestKey,
+  requestedEffort,
   shouldRunCLI,
   slug,
+  stripProviderPrefix,
 } from '../src/util.js'
 
 describe('slug()', () => {
@@ -28,6 +30,25 @@ describe('normalizeName()', () => {
   it('normalizes punctuation and case', () => {
     assert.equal(normalizeName('GPT-6.2'), 'gpt 6 2')
     assert.equal(normalizeName('MiMo 2.7 Max'), normalizeName('mimo 2\u00b77 max'))
+  })
+})
+
+describe('stripProviderPrefix()', () => {
+  it('strips known provider prefixes only', () => {
+    assert.equal(stripProviderPrefix('freebuff/deepseek-v4-1-flash'), 'deepseek-v4-1-flash')
+    assert.equal(stripProviderPrefix('freebuff2api:solar-pro-4'), 'solar-pro-4')
+    assert.equal(stripProviderPrefix('deepseek-v4-1-flash'), 'deepseek-v4-1-flash')
+    assert.equal(stripProviderPrefix('other/model'), 'other/model')
+  })
+})
+
+describe('requestedEffort()', () => {
+  it('reads reasoning effort fields from OpenAI requests', () => {
+    assert.equal(requestedEffort({ reasoning_effort: 'High' }), 'high')
+    assert.equal(requestedEffort({ reasoningEffort: 'low' }), 'low')
+    assert.equal(requestedEffort({ reasoning: { effort: 'max' } }), 'max')
+    assert.equal(requestedEffort({ reasoning: 'minimal' }), 'minimal')
+    assert.equal(requestedEffort({}), '')
   })
 })
 

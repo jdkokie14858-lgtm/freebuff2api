@@ -79,7 +79,7 @@ describe('API key protection', () => {
     const res = await fetch(`${baseUrl}/v1/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'solar-mini-4', messages: [{ role: 'user', content: 'hi' }] }),
+      body: JSON.stringify({ model: 'solar-mini-4-5', messages: [{ role: 'user', content: 'hi' }] }),
     })
     assert.equal(res.status, 401)
   })
@@ -88,7 +88,7 @@ describe('API key protection', () => {
     const res = await fetch(`${baseUrl}/v1/chat/completions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${crypto.randomBytes(8).toString('hex')}` },
-      body: JSON.stringify({ model: 'solar-mini-4', messages: [{ role: 'user', content: 'hi' }] }),
+      body: JSON.stringify({ model: 'solar-mini-4-5', messages: [{ role: 'user', content: 'hi' }] }),
     })
     assert.equal(res.status, 401)
   })
@@ -116,12 +116,44 @@ describe('POST /v1/chat/completions', () => {
     assert.equal(body.choices[0].finish_reason, 'stop')
   })
 
+  it('accepts provider-prefixed ids and forwards reasoning effort', async () => {
+    const res = await fetch(`${baseUrl}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${API_KEY}` },
+      body: JSON.stringify({
+        model: 'freebuff/deepseek-v4-1-flash',
+        reasoning_effort: 'high',
+        messages: [{ role: 'user', content: 'Think carefully' }],
+      }),
+    })
+    assert.equal(res.status, 200)
+    const body = await res.json() as {
+      model: string
+      choices: Array<{ message: { content: string } }>
+    }
+    assert.equal(body.model, 'deepseek-v4-1-flash')
+    assert.match(body.choices[0].message.content, /Effort: high\./)
+  })
+
+  it('rejects an unsupported reasoning effort', async () => {
+    const res = await fetch(`${baseUrl}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${API_KEY}` },
+      body: JSON.stringify({
+        model: 'deepseek-v4-1-flash',
+        reasoning_effort: 'ultra',
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+    })
+    assert.equal(res.status, 400)
+  })
+
   it('answers streaming with SSE chunks and [DONE]', async () => {
     const res = await fetch(`${baseUrl}/v1/chat/completions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${API_KEY}` },
       body: JSON.stringify({
-        model: 'solar-mini-4',
+        model: 'solar-mini-4-5',
         stream: true,
         messages: [{ role: 'user', content: 'Stream please' }],
       }),
@@ -146,7 +178,7 @@ describe('POST /v1/chat/completions', () => {
     const empty = await fetch(`${baseUrl}/v1/chat/completions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${API_KEY}` },
-      body: JSON.stringify({ model: 'solar-mini-4', messages: [{ role: 'system', content: 'probe' }] }),
+      body: JSON.stringify({ model: 'solar-mini-4-5', messages: [{ role: 'system', content: 'probe' }] }),
     })
     assert.equal(empty.status, 400)
   })
@@ -155,7 +187,7 @@ describe('POST /v1/chat/completions', () => {
     await fetch(`${baseUrl}/v1/chat/completions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${API_KEY}`, 'x-freebuff-session': 'session-map-test' },
-      body: JSON.stringify({ model: 'solar-mini-4', messages: [{ role: 'user', content: 'remember me' }] }),
+      body: JSON.stringify({ model: 'solar-mini-4-5', messages: [{ role: 'user', content: 'remember me' }] }),
     })
     const mapFile = path.join(process.env.FREEBUFF_CONFIG_DIR!, '.freebuff2api-sessions.json')
     const map = JSON.parse(fs.readFileSync(mapFile, 'utf8')) as Record<string, string>

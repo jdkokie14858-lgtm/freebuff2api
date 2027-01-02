@@ -15,7 +15,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { normalizeName, slug } from './util.js'
+import { normalizeName, slug, stripProviderPrefix } from './util.js'
 import type {
   CallOptions,
   CallResult,
@@ -26,7 +26,7 @@ import type {
 } from './types.js'
 
 /** Version string the official CLI sends; override with FREEBUFF_CLIENT_VERSION. */
-export const CLIENT_VERSION = process.env.FREEBUFF_CLIENT_VERSION || '0.2.39'
+export const CLIENT_VERSION = process.env.FREEBUFF_CLIENT_VERSION || '0.2.40'
 const USER_AGENT =
   'ai-sdk/openai-compatible/0.0.0-test/codebuff ai-sdk/provider-utils/3.0.25 runtime/browser'
 
@@ -300,6 +300,8 @@ export function createFreebuffClient(
         seen.add(id)
         const placement = (row.placement ?? {}) as Record<string, unknown>
         const efforts = Array.isArray(row.efforts) ? (row.efforts as unknown[]).map(String) : undefined
+        const defaultEffort = typeof row.defaultEffort === 'string' ? row.defaultEffort : undefined
+        const reasoningEffort = typeof row.reasoningEffort === 'string' ? row.reasoningEffort : undefined
         return {
           id,
           key,
@@ -312,6 +314,10 @@ export function createFreebuffClient(
           multimodal: !!row.multimodal,
           section: typeof placement.section === 'string' ? placement.section : '',
           ...(efforts && efforts.length ? { efforts } : {}),
+          ...(defaultEffort ? { defaultEffort } : {}),
+          ...(reasoningEffort ? { reasoningEffort } : {}),
+          ...(placement.recommended === true ? { recommended: true } : {}),
+          ...(row.premium === true ? { premium: true } : {}),
           dataUse: typeof row.dataUse === 'string' ? row.dataUse : undefined,
           tagline: typeof row.tagline === 'string' ? row.tagline : undefined,
         }
@@ -327,6 +333,7 @@ export function createFreebuffClient(
       lockedModelIds: Array.isArray(freebucks.planRequiredModelIds)
         ? freebucks.planRequiredModelIds as string[]
         : [],
+      ...(typeof catalog.json?.recommendedKey === 'string' ? { recommendedKey: catalog.json.recommendedKey } : {}),
     }
   }
 
@@ -336,7 +343,7 @@ export function createFreebuffClient(
   }
 
   function modelFrom(requestedModel: string | null | undefined, models: FreebuffModel[]): FreebuffModel | null {
-    const requested = String(requestedModel ?? '').trim()
+    const requested = stripProviderPrefix(requestedModel)
     if (!requested) return models[0] || null
     const normalized = normalizeName(requested)
     return (

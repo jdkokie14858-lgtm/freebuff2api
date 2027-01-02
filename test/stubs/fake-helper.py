@@ -11,9 +11,12 @@ import os
 import sys
 
 PROMPT = ""
+EFFORT = ""
 for arg in sys.argv[1:]:
     if arg.startswith("--prompt="):
         PROMPT = arg[len("--prompt="):]
+    elif arg.startswith("--effort="):
+        EFFORT = arg[len("--effort="):]
 
 CONTINUE_ID = os.environ.get("FAKE_HELPER_CONVERSATION_ID", "fake-chat-0001")
 FAIL = os.environ.get("FAKE_HELPER_FAIL") == "1"
@@ -31,12 +34,14 @@ if FAIL:
 
 print(json.dumps({"type": "reasoning", "text": "thinking about it "}))
 print(json.dumps({"type": "content", "text": f"Echo: {PROMPT[:40]}. "}))
+if EFFORT:
+    print(json.dumps({"type": "content", "text": f"Effort: {EFFORT}. "}))
 print(json.dumps({"type": "activity", "text": "GEAR read-file -- README.md"}))
 print(json.dumps({"type": "content", "text": "Done."}))
 print(json.dumps({
     "type": "result",
     "ok": True,
-    "text": f"Echo: {PROMPT[:40]}. Done.",
+    "text": f"Echo: {PROMPT[:40]}. " + (f"Effort: {EFFORT}. " if EFFORT else "") + "Done.",
     "error": "",
     "conversationId": CONTINUE_ID,
     "exitCode": 0,

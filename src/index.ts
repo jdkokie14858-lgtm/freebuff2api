@@ -77,27 +77,47 @@ async function main(): Promise<void> {
   console.log(`freebuff2api listening on http://${host}:${boundPort}/v1`)
   console.log(`Endpoint for OpenCode: ${publicBaseUrl}`)
 
-  // Best effort: fetch the live catalog once at startup so the generated
-  // OpenCode model list is current; fall back to the bundled snapshot.
-  let models: FreebuffModel[] = FALLBACK_MODELS
-  try {
-    const client = createFreebuffClient(credential)
-    models = (await client.snapshot()).models
-    console.log(`Catalog loaded: ${models.length} models`)
-  } catch (error) {
-    log('catalog', `using the bundled snapshot (${FALLBACK_MODELS.length} models): ${String((error as Error).message).slice(0, 200)}`)
+  // Best effort: fetch the live catalog at startup and refresh periodically so
+  // the generated OpenCode model list follows login/catalog changes; fall back
+  // to the bundled snapshot while offline.
+  let lastWritten = ''
+  async function refreshOpenCodeConfig(initial: boolean): Promise<void> {
+    let models: FreebuffModel[] = FALLBACK_MODELS
+    let recommendedKey: string | undefined
+    try {
+      const current = loadCredentials()
+      if (current) {
+        const client = createFreebuffClient(current)
+        const snapshot = await client.snapshot()
+        models = snapshot.models
+        recommendedKey = snapshot.recommendedKey
+        if (initial) console.log(`Catalog loaded: ${models.length} models`)
+      }
+    } catch (error) {
+      if (!initial) return
+      log('catalog', `using the bundled snapshot (${FALLBACK_MODELS.length} models): ${String((error as Error).message).slice(0, 200)}`)
+    }
+    const signature = JSON.stringify({ baseUrl: publicBaseUrl, apiKey, recommendedKey, models })
+    if (signature === lastWritten) return
+    const written = writeOpenCodeFiles(outputDir, { baseUrl: publicBaseUrl, apiKey, models, recommendedKey })
+    if (written) {
+      lastWritten = signature
+      console.log(`OpenCode config written: ${written.configPath}`)
+      if (initial) console.log(`Connection guide written: ${written.instructionsPath}`)
+    } else {
+      log('opencode', `could not write to ${outputDir}; set FREEBUFF_OUTPUT_DIR to a writable path`)
+    }
   }
 
-  const written = writeOpenCodeFiles(outputDir, { baseUrl: publicBaseUrl, apiKey, models })
-  if (written) {
-    console.log(`OpenCode config written: ${written.configPath}`)
-    console.log(`Connection guide written: ${written.instructionsPath}`)
-  } else {
-    log('opencode', `could not write to ${outputDir}; set FREEBUFF_OUTPUT_DIR to a writable path`)
-  }
+  await refreshOpenCodeConfig(true)
+  const refreshTimer = setInterval(() => {
+    void refreshOpenCodeConfig(false)
+  }, 5 * 60_000)
+  refreshTimer.unref()
 
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.on(signal, async () => {
+      clearInterval(refreshTimer)
       await bridge.close()
       process.exit(0)
     })

@@ -11,29 +11,64 @@ export interface OpenCodeConfigInput {
   baseUrl: string
   apiKey: string
   models: FreebuffModel[]
+  /** Catalog key recommended by the catalog, used to pick the default model. */
+  recommendedKey?: string
+}
+
+function modelReasoningCapability(model: FreebuffModel): Record<string, unknown> {
+  const efforts = Array.isArray(model.efforts)
+    ? model.efforts.filter((effort): effort is string => typeof effort === 'string' && effort.length > 0)
+    : []
+  if (efforts.length) return { supported: true, effort: efforts }
+  if (model.reasoningEffort || model.defaultEffort) return { supported: true }
+  return { supported: false }
 }
 
 /**
- * An OpenCode custom provider entry for an OpenAI-compatible endpoint.
- * See https://opencode.ai/docs/providers/ ("Custom providers").
+ * An OpenCode V2 custom provider entry for an OpenAI-compatible endpoint.
+ * See https://opencode.ai/docs/providers/ ("Custom providers") and
+ * https://opencode.ai/docs/models/ for capabilities and reasoning variants.
  */
-export function buildOpenCodeConfig({ baseUrl, apiKey, models }: OpenCodeConfigInput): Record<string, unknown> {
+export function buildOpenCodeConfig({
+  baseUrl,
+  apiKey,
+  models,
+  recommendedKey,
+}: OpenCodeConfigInput): Record<string, unknown> {
   const entries: Record<string, unknown> = {}
   for (const model of models) {
     entries[model.id] = {
       name: model.name,
-      // Rows with a reasoning effort ladder support reasoning modes.
-      reasoning: !!(model.efforts && model.efforts.length),
+      modelID: model.id,
+      capabilities: {
+        // The bridge returns final text and reasoning, not OpenAI tool_calls.
+        tools: false,
+        // The bridge forwards text prompts only, so do not advertise images.
+        input: ['text'],
+        output: ['text'],
+        reasoning: modelReasoningCapability(model),
+      },
+      compatibility: {
+        reasoningField: 'reasoning_content',
+        requireReasoning: false,
+      },
       ...(model.contextWindow ? { limit: { context: model.contextWindow } } : {}),
     }
   }
+
+  const recommended = models.find((model) => recommendedKey && model.key === recommendedKey)
+    || models.find((model) => model.recommended)
+    || models.find((model) => model.id === 'deepseek-v4-1-flash-efficient')
+    || models[0]
+
   return {
     $schema: 'https://opencode.ai/config.json',
-    provider: {
+    ...(recommended ? { model: `freebuff/${recommended.id}` } : {}),
+    providers: {
       freebuff: {
-        npm: '@ai-sdk/openai-compatible',
         name: 'Freebuff (freebuff2api)',
-        options: {
+        package: '@opencode/ai/providers/openai-compatible',
+        settings: {
           baseURL: baseUrl,
           apiKey,
         },
@@ -53,21 +88,21 @@ API key      : ${apiKey}
 The key above was generated on first start and stored in this directory.
 Set FREEBUFF_API_KEY to choose your own.
 
-1) Copy the generated provider config into OpenCode:
+1) Copy the generated OpenCode V2 provider config into OpenCode:
 
    cp ${opencodeConfigPath} ~/.config/opencode/opencode.json
 
-   (or merge its "provider" block into your existing opencode.json)
+   (or merge its "providers" block into your existing opencode.json)
 
-2) Make sure OpenCode can reach the endpoint. When OpenCode runs on the
-   host and the container publishes port 8080, ${baseUrl} already works.
-   When OpenCode runs in another container, point baseURL at the service
-   name instead, e.g. http://freebuff2api:8080/v1
+2) Make sure OpenCode can reach the endpoint. The generated baseURL is
+   ${baseUrl}. When OpenCode runs in another container, point baseURL at
+   the service name or published host port of this container instead.
 
-3) Start OpenCode and pick a model:
+3) Start OpenCode and pick a model or reasoning variant:
 
    opencode            # choose any freebuff/... model in /models
    opencode models | grep freebuff
+   /models             # pick a reasoning effort variant for supported rows
 
 Prompts are typed into the official Freebuff CLI running inside this
 container, so each turn uses your Freebuff account's free tier.
@@ -91,3 +126,5 @@ export function writeOpenCodeFiles(
     return null
   }
 }
+
+export { modelReasoningCapability }

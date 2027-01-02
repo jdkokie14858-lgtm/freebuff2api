@@ -16,7 +16,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { askOfficialCLI } from './cli.js'
 import { createFreebuffClient, loadCredentials } from './catalog.js'
 import { FALLBACK_MODELS } from './models.js'
-import { buildCompletion, errorResult, keyMatches, parseBody, promptFromMessages, requestKey, shouldRunCLI } from './util.js'
+import { buildCompletion, errorResult, keyMatches, parseBody, promptFromMessages, requestKey, requestedEffort, shouldRunCLI, stripProviderPrefix } from './util.js'
 import type { BridgeHandle, BridgeOptions, CLIEvent, FreebuffClient, FreebuffModel, LogFn } from './types.js'
 
 // Report the packaged version so /health, logs and package.json never drift.
@@ -145,7 +145,12 @@ export async function createBridge({
       } catch { /* use the first result */ }
     }
     if (!model && requested) {
-      model = FALLBACK_MODELS.find((entry) => entry.id === requested || entry.key === requested) || null
+      const bare = stripProviderPrefix(requested) || requested
+      model = models.find((entry) =>
+        entry.id === bare || entry.key === bare || entry.handle === bare,
+      ) || FALLBACK_MODELS.find((entry) =>
+        entry.id === bare || entry.key === bare || entry.handle === bare,
+      ) || null
     }
     return { model, models }
   }
@@ -181,6 +186,18 @@ export async function createBridge({
       json(res, 400, {
         error: {
           message: `Unknown model "${body.model}". Available: ${models.map((entry) => entry.id).join(', ')}`,
+          type: 'invalid_request_error',
+        },
+      })
+      return
+    }
+
+    const requested = requestedEffort(body)
+    const effort = requested && model.efforts?.includes(requested) ? requested : undefined
+    if (requested && model.efforts && model.efforts.length && !effort) {
+      json(res, 400, {
+        error: {
+          message: `Unsupported reasoning effort "${requested}" for ${model.id}. Available: ${model.efforts.join(', ')}`,
           type: 'invalid_request_error',
         },
       })
@@ -246,6 +263,8 @@ export async function createBridge({
       text = await locked(() => askOfficialCLI({
         prompt: cliPrompt,
         modelKey: model.key || model.id,
+        modelName: model.name,
+        effort,
         timeoutMs: Number(process.env.FREEBUFF_CLI_TIMEOUT_MS) || 300_000,
         conversationId,
         log,
@@ -359,8 +378,15 @@ export async function createBridge({
             context_window: model.contextWindow,
             multimodal: model.multimodal,
             section: model.section,
+            tagline: model.tagline,
+            premium: model.premium ?? false,
+            recommended: model.recommended ?? false,
             // Reasoning modes ("efforts") the row supports, when it has a ladder.
             modes: model.efforts && model.efforts.length ? model.efforts : undefined,
+            reasoning: model.efforts && model.efforts.length > 0,
+            reasoning_efforts: model.efforts && model.efforts.length ? model.efforts : undefined,
+            default_reasoning_effort: model.defaultEffort,
+            fixed_reasoning_effort: model.efforts?.length ? undefined : model.reasoningEffort,
             data_use: model.dataUse,
             freebucks: model.price ?? null,
           })),

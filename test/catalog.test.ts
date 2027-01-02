@@ -37,6 +37,7 @@ const CATALOG_BODY = {
   issuedAt: Date.now(),
   refreshAt: Date.now() + 120_000,
   fetchId: 'fetch-123',
+  recommendedKey: 'm-8db1ccbba6',
   rows: [
     {
       key: 'm-8db1ccbba6',
@@ -51,7 +52,9 @@ const CATALOG_BODY = {
       contextWindow: 1_048_576,
       sortOrder: 1,
       efforts: ['low', 'medium', 'high'],
-      placement: { section: 'premium', order: 0 },
+      defaultEffort: 'low',
+      reasoningEffort: 'low',
+      placement: { section: 'premium', order: 0, recommended: true },
     },
     {
       key: 'm-61c4e07427',
@@ -141,6 +144,11 @@ describe('createFreebuffClient()', () => {
     assert.equal(model.multimodal, true)
     assert.equal(model.section, 'premium')
     assert.deepEqual(model.efforts, ['low', 'medium', 'high'])
+    assert.equal(model.defaultEffort, 'low')
+    assert.equal(model.reasoningEffort, 'low')
+    assert.equal(model.recommended, true)
+    assert.equal(model.premium, true)
+    assert.equal(snapshot.recommendedKey, 'm-8db1ccbba6')
     assert.equal(snapshot.balance, 320)
     assert.equal(snapshot.refreshAt, CATALOG_BODY.refreshAt)
 
@@ -188,6 +196,8 @@ describe('createFreebuffClient()', () => {
     assert.equal(client.modelFrom('fbm1.abc123', models)?.id, 'deepseek-v4-1-flash')
     assert.equal(client.modelFrom('deepseek-v4-1-flash', models)?.key, 'm-8db1ccbba6')
     assert.equal(client.modelFrom('DeepSeek V4.1 Flash', models)?.key, 'm-8db1ccbba6')
+    assert.equal(client.modelFrom('freebuff/deepseek-v4-1-flash', models)?.key, 'm-8db1ccbba6')
+    assert.equal(client.modelFrom('freebuff/m-8db1ccbba6', models)?.id, 'deepseek-v4-1-flash')
     assert.equal(client.modelFrom('unknown-model', models), null)
     assert.equal(client.modelFrom(undefined, models)?.id, 'deepseek-v4-1-flash')
   })

@@ -25,6 +25,10 @@ type CLIResult = Extract<CLIEvent, { type: 'result' }>
 interface AskOptions {
   prompt?: string
   modelKey?: string
+  /** Catalog display name shown in the CLI footer once the pick has applied. */
+  modelName?: string
+  /** Reasoning effort to persist for this turn; must be in the model's ladder. */
+  effort?: string
   cwd?: string
   timeoutMs?: number
   /** Resume an earlier Freebuff chat instead of creating a new one. */
@@ -37,6 +41,8 @@ interface AskOptions {
 export function askOfficialCLI({
   prompt,
   modelKey,
+  modelName,
+  effort,
   cwd = process.env.FREEBUFF_CLI_CWD || DEFAULT_CLI_CWD,
   timeoutMs = 300_000,
   conversationId,
@@ -53,6 +59,8 @@ export function askOfficialCLI({
     `--cwd=${cwd}`,
     `--timeout=${Math.max(10_000, timeoutMs)}`,
   ]
+  if (modelName) args.push(`--model-name=${modelName}`)
+  if (effort) args.push(`--effort=${effort}`)
   if (conversationId) args.push('--continue', conversationId)
 
   return new Promise((resolve, reject) => {
@@ -60,41 +68,60 @@ export function askOfficialCLI({
       stdio: ['ignore', 'pipe', 'pipe'],
       env: process.env,
     })
-    let stdout = ''
+    let pending = ''
     let stderr = ''
     let result: CLIResult | null = null
+    let settled = false
+
+    const fail = (error: Error) => {
+      if (settled) return
+      settled = true
+      reject(error)
+    }
+
+    const handleLine = (line: string) => {
+      const trimmed = line.trim()
+      if (!trimmed) return
+      let event: CLIEvent
+      try {
+        event = JSON.parse(trimmed) as CLIEvent
+      } catch {
+        log('cli', `invalid helper output: ${trimmed.slice(0, 500)}`)
+        return
+      }
+      if (event.type === 'result') result = event
+      else onEvent(event)
+    }
 
     child.stdout.setEncoding('utf8')
     child.stderr.setEncoding('utf8')
-    child.stdout.on('data', (chunk: string) => { stdout += chunk })
+    child.stdout.on('data', (chunk: string) => {
+      pending += chunk
+      let newline = pending.indexOf('\n')
+      while (newline !== -1) {
+        handleLine(pending.slice(0, newline))
+        pending = pending.slice(newline + 1)
+        newline = pending.indexOf('\n')
+      }
+    })
     child.stderr.on('data', (chunk: string) => { stderr += chunk })
 
     child.on('error', (error: Error) => {
-      reject(new Error(`could not start Freebuff CLI helper: ${error.message}`))
+      fail(new Error(`could not start Freebuff CLI helper: ${error.message}`))
     })
 
     child.on('close', () => {
-      for (const line of stdout.split('\n')) {
-        const trimmed = line.trim()
-        if (!trimmed) continue
-        let event: CLIEvent
-        try {
-          event = JSON.parse(trimmed) as CLIEvent
-        } catch {
-          log('cli', `invalid helper output: ${trimmed.slice(0, 500)}`)
-          continue
-        }
-        if (event.type === 'result') result = event
-        else onEvent(event)
-      }
-
+      handleLine(pending)
+      pending = ''
+      if (settled) return
       if (!result) {
         log('cli', stderr.trim() || 'CLI helper returned no output')
-        return reject(new Error('Freebuff CLI helper returned no output'))
+        return fail(new Error('Freebuff CLI helper returned no output'))
       }
       if (!result.ok || !result.text) {
-        return reject(new Error(result.error || 'Freebuff CLI returned no answer'))
+        return fail(new Error(result.error || 'Freebuff CLI returned no answer'))
       }
+      settled = true
       onResult(result)
       resolve(result.text)
     })

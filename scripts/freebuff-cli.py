@@ -23,6 +23,7 @@ import fcntl
 import json
 import os
 import pty
+import re
 import select
 import shutil
 import signal
@@ -119,6 +120,8 @@ def parse_args():
     parser.add_argument("--model-key", required=True)
     parser.add_argument("--cwd", required=True)
     parser.add_argument("--timeout", type=int, default=300000)
+    parser.add_argument("--model-name", default="")
+    parser.add_argument("--effort", default="")
     parser.add_argument("--continue", dest="conversation_id", default="")
     return parser.parse_args()
 
@@ -144,8 +147,12 @@ def main():
         original = json.loads(original_raw) if original_raw else {}
         modified = dict(original)
         modified["freebuffModelKey"] = args.model_key
+        if args.effort:
+            efforts = dict(original.get("freebuffCatalogReasoningEfforts") or {})
+            efforts[args.model_key] = args.effort
+            modified["freebuffCatalogReasoningEfforts"] = efforts
         write_json(settings, modified)
-        debug(f"temporarily selected model {args.model_key}")
+        debug(f"temporarily selected model {args.model_key}" + (f" with effort {args.effort}" if args.effort else ""))
 
         baseline = set()
         if projects.exists():
@@ -212,17 +219,29 @@ def main():
         answer = ""
         error = ""
         emitted = {}
+        def visible_text():
+            text = bytes(raw[-200000:]).decode("utf-8", "ignore")
+            text = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", " ", text)
+            text = re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", " ", text)
+            return " ".join(text.split()).lower()
+
         try:
-            # Wait until the CLI's input box is on screen before typing.
+            # Wait until the CLI's input box is on screen and, when known,
+            # the catalog display name appears in the footer. The CLI switches
+            # from its compiled fallback model to the stored catalog row only
+            # after the first catalog response, so typing earlier would start
+            # the session on the wrong model.
+            want_model = " ".join(args.model_name.split()).lower()
             while time.time() < min(started + 30, deadline):
                 pump(0.2)
-                lower = bytes(raw[-200000:]).lower()
-                if (
-                    b"coding task" in lower
-                    or b"current task" in lower
-                    or b"enter a" in lower
-                    or b"session active" in lower
-                ):
+                visible = visible_text()
+                ready = (
+                    "coding task" in visible
+                    or "current task" in visible
+                    or "enter a" in visible
+                    or "session active" in visible
+                )
+                if ready and (not want_model or want_model in visible):
                     break
             pump(0.5)
             debug(f"cli ready after {time.time() - started:.1f}s")

@@ -23,6 +23,38 @@ export function normalizeName(value: unknown): string {
     .trim()
 }
 
+/**
+ * Strip a leading OpenCode provider prefix such as `freebuff/` from a model
+ * name. OpenCode may forward either the bare model id or the provider-qualified
+ * form when a custom provider is configured.
+ */
+export function stripProviderPrefix(value: unknown): string {
+  const text = String(value ?? '').trim()
+  return text.replace(/^(?:freebuff|freebuff2api)[/:]/i, '').trim()
+}
+
+/**
+ * Extract a requested reasoning effort from an OpenAI-compatible request body.
+ * OpenCode sends `reasoning_effort` for custom providers; other clients use
+ * `reasoningEffort` or `reasoning: { effort }`.
+ */
+export function requestedEffort(body: Record<string, unknown>): string {
+  const candidates: unknown[] = [
+    body.reasoning_effort,
+    body.reasoningEffort,
+    body.effort,
+  ]
+  if (body.reasoning && typeof body.reasoning === 'object' && !Array.isArray(body.reasoning)) {
+    candidates.push((body.reasoning as Record<string, unknown>).effort)
+  } else if (typeof body.reasoning === 'string') {
+    candidates.push(body.reasoning)
+  }
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim().toLowerCase()
+  }
+  return ''
+}
+
 export function contentToText(content: MessageContent | unknown): string {
   if (typeof content === 'string') return content
   if (content == null) return ''

@@ -5,21 +5,29 @@
 #   docker compose up -d
 #   docker compose logs -f          # shows the generated API key
 #
-# After the first start, the OpenCode provider config and the API key appear
+# After the first start, the OpenCode V2 provider config and the API key appear
 # in ./data/opencode/ (see HOW-TO-CONNECT.txt there).
+#
+# Interactive login (credentials persist on the ./data volume):
+#   docker compose run --rm freebuff2api freebuff login
+#
+# Full reset of containers, volumes, networks and ./data contents:
+#   docker compose --profile reset run --rm freebuff2api-reset
 
 name: freebuff2api
 
 services:
   freebuff2api:
-    # Built from this directory by CI, or build it yourself:
+    # Pinned release tag, built by CI or locally with:
     #   docker compose up -d --build
-    image: ghcr.io/jdkokie14858-lgtm/freebuff2api:latest
+    image: ghcr.io/jdkokie14858-lgtm/freebuff2api:1.1.0
     build: .
     container_name: freebuff2api
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     ports:
-      - "${FREEBUFF2API_PORT:-8080}:8080"
+      - "${FREEBUFF2API_PORT:-28765}:8080"
     environment:
       # --- Connecting the Freebuff account (pick ONE option) ---
       #
@@ -37,7 +45,7 @@ services:
 
       # --- Bridge settings (defaults are fine) ---
       FREEBUFF_API_KEY: "${FREEBUFF_API_KEY:-}"          # empty = generated on first start
-      FREEBUFF_PUBLIC_BASE_URL: "${FREEBUFF_PUBLIC_BASE_URL:-http://127.0.0.1:8080/v1}"
+      FREEBUFF_PUBLIC_BASE_URL: "${FREEBUFF_PUBLIC_BASE_URL:-http://127.0.0.1:28765/v1}"
       FREEBUFF_CLI_TIMEOUT_MS: "${FREEBUFF_CLI_TIMEOUT_MS:-300000}"
       FREEBUFF_NO_ATTRIBUTION: "${FREEBUFF_NO_ATTRIBUTION:-1}"
       FREEBUFF_CLI_DEBUG: "${FREEBUFF_CLI_DEBUG:-0}"
@@ -48,5 +56,103 @@ services:
       # The CLI's working directory (kept empty; it is indexed on launch):
       - freebuff2api-workspace:/workspace
 
+  # Waits for the bridge and writes the complete OpenCode V2 config with the
+  # live model catalog, parameters and reasoning effort ladders.
+  freebuff2api-models:
+    image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    restart: "no"
+    depends_on:
+      freebuff2api:
+        condition: service_started
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      FREEBUFF_API_KEY: "${FREEBUFF_API_KEY:-}"
+      FREEBUFF_PUBLIC_BASE_URL: "${FREEBUFF_PUBLIC_BASE_URL:-http://127.0.0.1:28765/v1}"
+    volumes:
+      - ./data:/seed
+    entrypoint: ["/bin/sh", "-eu", "-c"]
+    command:
+      - |
+        apk add --no-cache curl jq >/dev/null
+        curl -fsS --retry 40 --retry-all-errors --retry-delay 5 \
+          http://freebuff2api:8080/health >/dev/null
+        KEY="$${FREEBUFF_API_KEY:-}"
+        [ -n "$$KEY" ] || KEY=$$(cat /seed/bridge-api-key)
+        BASE="$${FREEBUFF_PUBLIC_BASE_URL:-http://127.0.0.1:28765/v1}"
+        curl -fsS http://freebuff2api:8080/v1/models \
+          -H "Authorization: Bearer $$KEY" > /tmp/models.json
+        jq -e '(.data | type) == "array" and (.data | length) > 0' /tmp/models.json >/dev/null || {
+          echo "models: bad catalog in /tmp/models.json" >&2
+          exit 1
+        }
+        jq --arg base "$$BASE" --arg key "$$KEY" '
+          ([.data[] | select(.recommended == true or .id == "deepseek-v4-1-flash-efficient")][0] // .data[0]) as $$default |
+          {
+            "$$schema": "https://opencode.ai/config.json",
+            model: ("freebuff/" + $$default.id),
+            providers: {
+              freebuff: {
+                name: "Freebuff (freebuff2api)",
+                package: "@opencode/ai/providers/openai-compatible",
+                settings: { baseURL: $$base, apiKey: $$key },
+                models: (.data | map({
+                  key: .id,
+                  value: {
+                    name: .name,
+                    modelID: .id,
+                    capabilities: {
+                      tools: false,
+                      input: ["text"],
+                      output: ["text"],
+                      reasoning: (
+                        if ((.reasoning_efforts // []) | length) > 0 then
+                          { supported: true, effort: .reasoning_efforts }
+                        elif .reasoning == true then
+                          { supported: true }
+                        else
+                          { supported: false }
+                        end
+                      )
+                    },
+                    compatibility: { reasoningField: "reasoning_content", requireReasoning: false },
+                    limit: { context: .context_window }
+                  }
+                }) | from_entries)
+              }
+            }
+          }
+        ' /tmp/models.json > /tmp/opencode.json
+        [ -s /tmp/opencode.json ] || { echo "models: empty OpenCode config" >&2; exit 1; }
+        jq -e . /tmp/opencode.json >/dev/null
+        mkdir -p /seed/opencode
+        cp /tmp/opencode.json /seed/opencode/opencode.json
+        echo "models: wrote data/opencode/opencode.json"
+
+  # One-shot full reset: removes this Compose project's containers, volumes
+  # and networks, then clears ./data (mounted at /seed).
+  freebuff2api-reset:
+    image: docker:29.10.1-cli-alpine3.24@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25
+    restart: "no"
+    profiles:
+      - reset
+    network_mode: none
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./data:/seed
+    entrypoint: ["/bin/sh", "-eu", "-c"]
+    command:
+      - |
+        PROJECT=$${COMPOSE_PROJECT_NAME:-freebuff2api}
+        SELF=$$(hostname)
+        docker ps -a --filter "label=com.docker.compose.project=$$PROJECT" --format '{{.ID}} {{.Names}}' | grep -v "^$$SELF" | cut -d' ' -f2- | xargs -r docker rm -f || true
+        docker volume ls -q --filter "label=com.docker.compose.project=$$PROJECT" | xargs -r docker volume rm || true
+        docker network ls --filter "label=com.docker.compose.project=$$PROJECT" --format '{{.Name}}' | xargs -r docker network rm || true
+        rm -rf /seed/* /seed/.[!.]* /seed/..?* || true
+
 volumes:
   freebuff2api-workspace:
+
+networks:
+  default:
+    name: freebuff2api

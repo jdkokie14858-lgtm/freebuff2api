@@ -6,7 +6,7 @@ on:
   pull_request:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -14,58 +14,31 @@ concurrency:
 
 jobs:
   test:
-    name: Typecheck and tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Install dependencies
-        timeout-minutes: 5
-        run: npm install --no-audit --no-fund 2>&1 | tee npm-install.log
-      - name: Typecheck
-        id: check
-        timeout-minutes: 5
-        run: |
-          set -o pipefail
-          npm run check 2>&1 | tee check.log
-      - name: Tests
-        id: test
-        timeout-minutes: 10
-        run: |
-          set -o pipefail
-          npm test 2>&1 | tee tests.log
-      - name: Report failure as annotation
-        if: failure()
-        timeout-minutes: 5
-        run: |
-          npm run check 2>&1 | tail -c 2500 > check2.log || true
-          timeout 240 npm test 2>&1 | tail -c 2500 > tests2.log || true
-          BODY="$(cat check2.log tests2.log 2>/dev/null | tail -c 2500)"
-          BODY="${BODY//'%'/'%25'}"
-          BODY="${BODY//$'\n'/'%0A'}"
-          BODY="${BODY//$'\r'/'%0A'}"
-          echo "::error::TEST JOB FAILURE (tail of check+test output)%0A${BODY:-no output captured}"
+      - uses: actions/checkout@v7.0.1
 
-  docker:
-    name: Docker build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build image (no push)
-        id: build
-        timeout-minutes: 20
-        run: |
-          set -o pipefail
-          docker build --progress=plain -t freebuff2api:ci . 2>&1 | tee docker-build.log
-      - name: Report failure as annotation
-        if: failure()
-        timeout-minutes: 5
-        run: |
-          BODY="$(grep -iE 'error|failed|E: ' docker-build.log | tail -c 2500)"
-          if [ -z "$BODY" ]; then BODY="$(tail -c 2500 docker-build.log)"; fi
-          BODY="${BODY//'%'/'%25'}"
-          BODY="${BODY//$'\n'/'%0A'}"
-          BODY="${BODY//$'\r'/'%0A'}"
-          echo "::error::DOCKER BUILD FAILURE (relevant log lines)%0A$BODY"
+      - uses: docker/setup-buildx-action@v4.4.1
+
+      # Typecheck and tests run only inside the Docker test stage.
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          target: test
+          load: true
+          tags: freebuff2api:test
+          cache-from: type=gha,scope=freebuff2api-test
+          cache-to: type=gha,mode=max,scope=freebuff2api-test
+
+      - name: Run isolated test container
+        run: docker run --rm freebuff2api:test
+
+      - name: Build production image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          target: runtime
+          load: true
+          tags: freebuff2api:ci
+          cache-from: type=gha,scope=freebuff2api-runtime
+          cache-to: type=gha,mode=max,scope=freebuff2api-runtime

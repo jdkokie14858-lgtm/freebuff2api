@@ -21,6 +21,14 @@ export interface FreebuffModel {
   section: string
   /** Reasoning effort ladder, ascending; absent when the row has no picker. */
   efforts?: string[]
+  /** Default effort advertised for a row with an effort ladder. */
+  defaultEffort?: string
+  /** Fixed reasoning effort for rows that do not expose a picker ladder. */
+  reasoningEffort?: string
+  /** True when the catalog recommends this row as its default. */
+  recommended?: boolean
+  /** True for rows that consume more quota than standard rows. */
+  premium?: boolean
   /** Whether the upstream trains on prompts sent to this row. */
   dataUse?: string
   tagline?: string
@@ -43,6 +51,8 @@ export interface CatalogSnapshot {
   daily: unknown
   status: string
   lockedModelIds: string[]
+  /** Catalog key recommended by the upstream picker, when provided. */
+  recommendedKey?: string
 }
 
 export interface FreebuffClient {

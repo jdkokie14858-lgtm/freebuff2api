@@ -1,26 +1,9 @@
-# Release pipeline.
-#
-# Fires when the version in package.json changes on a push to main (the
-# recommended flow: bump package.json, merge, get a release), or manually via
-# workflow_dispatch with an explicit version.
-#
-# For each release it:
-#   1. runs typecheck and tests,
-#   2. builds and pushes a multi-arch image to GHCR (vX.Y.Z, X.Y, latest),
-#   3. creates the vX.Y.Z tag and a GitHub Release with the matching
-#      CHANGELOG.md section.
-
 name: Release
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      version:
-        description: 'Version to release, e.g. 1.0.1 (must exist in package.json)'
-        required: false
-        type: string
 
 permissions:
   contents: write
@@ -32,12 +15,12 @@ concurrency:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
-      released: ${{ steps.guard.outputs.released }}
+      released: ${{ steps.version.outputs.changed }}
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 2
 
@@ -46,79 +29,77 @@ jobs:
         run: |
           VERSION=$(node -p "require('./package.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          CHANGED=false
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          elif git diff --quiet HEAD^ HEAD -- package.json 2>/dev/null; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
+            CHANGED=true
+          elif git rev-parse HEAD^ >/dev/null 2>&1; then
+            git show HEAD^:package.json > /tmp/old-package.json
+            OLD=$(node -p "require('/tmp/old-package.json').version")
+            if [ "$OLD" != "$VERSION" ]; then
+              CHANGED=true
+            fi
           fi
+          echo "changed=$CHANGED" >> "$GITHUB_OUTPUT"
+          echo "Release version $VERSION changed=$CHANGED"
 
-      - name: Skip when the version did not change
-        id: guard
-        run: echo "released=${{ steps.version.outputs.changed }}" >> "$GITHUB_OUTPUT"
+      - if: steps.version.outputs.changed == 'true'
+        uses: docker/setup-buildx-action@v4.4.1
 
-      - uses: actions/setup-node@v4
-        if: steps.guard.outputs.released == 'true'
+      - if: steps.version.outputs.changed == 'true'
+        uses: docker/setup-qemu-action@v4.4.0
+
+      # Typecheck and tests run only inside the Docker test stage.
+      - if: steps.version.outputs.changed == 'true'
+        uses: docker/build-push-action@v7.4.0
         with:
-          node-version: 22
+          context: .
+          target: test
+          load: true
+          tags: freebuff2api:test
+          cache-from: type=gha,scope=freebuff2api-test
+          cache-to: type=gha,mode=max,scope=freebuff2api-test
 
-      - name: Install dependencies
-        if: steps.guard.outputs.released == 'true'
-        run: npm install --no-audit --no-fund
+      - if: steps.version.outputs.changed == 'true'
+        name: Run isolated test container
+        run: docker run --rm freebuff2api:test
 
-      - name: Typecheck and tests
-        if: steps.guard.outputs.released == 'true'
-        run: |
-          npm run check
-          npm test
-
-      - name: Log in to GHCR
-        if: steps.guard.outputs.released == 'true'
-        uses: docker/login-action@v3
+      - if: steps.version.outputs.changed == 'true'
+        uses: docker/login-action@v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/setup-buildx-action@v3
-        if: steps.guard.outputs.released == 'true'
-
-      - name: Extract CHANGELOG section
-        if: steps.guard.outputs.released == 'true'
-        id: changelog
+      - if: steps.version.outputs.changed == 'true'
+        name: Extract release notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          AWK_PROG='BEGIN{p=0} /^## \[?'"$VERSION"'\]?/{p=1; next} /^## /{if(p){exit}} p{print}'
-          BODY=$(awk "$AWK_PROG" CHANGELOG.md)
-          if [ -z "$BODY" ]; then
-            BODY="Release v$VERSION. See CHANGELOG.md for details."
-          fi
-          {
-            echo "body<<EOF"
-            echo "$BODY"
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
+          awk -v version="$VERSION" 'index($0, "## [" version "]") == 1 {found=1; next} found && /^## \[/ {exit} found {print}' CHANGELOG.md > /tmp/release-notes.md
+          test -s /tmp/release-notes.md || {
+            echo "CHANGELOG.md has no section for $VERSION" >&2
+            exit 1
+          }
 
-      - name: Tag and push the image
-        if: steps.guard.outputs.released == 'true'
-        uses: docker/build-push-action@v6
+      - if: steps.version.outputs.changed == 'true'
+        name: Build and push multi-arch image
+        uses: docker/build-push-action@v7.4.0
         with:
           context: .
+          target: runtime
           push: true
           platforms: linux/amd64,linux/arm64
           tags: |
-            ghcr.io/${{ github.repository }}:v${{ steps.version.outputs.version }}
-            ghcr.io/${{ github.repository }}:${{ steps.version.outputs.version }}
-            ghcr.io/${{ github.repository }}:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            ghcr.io/${{ github.repository_owner }}/freebuff2api:v${{ steps.version.outputs.version }}
+            ghcr.io/${{ github.repository_owner }}/freebuff2api:${{ steps.version.outputs.version }}
+          cache-from: type=gha,scope=freebuff2api-runtime
+          cache-to: type=gha,mode=max,scope=freebuff2api-runtime
 
-      - name: Create tag and GitHub release
-        if: steps.guard.outputs.released == 'true'
-        uses: softprops/action-gh-release@v2
+      - if: steps.version.outputs.changed == 'true'
+        name: Create GitHub release
+        uses: softprops/action-gh-release@v3.1.1
         with:
           tag_name: v${{ steps.version.outputs.version }}
           name: v${{ steps.version.outputs.version }}
-          body: ${{ steps.changelog.outputs.body }}
+          body_path: /tmp/release-notes.md
           make_latest: true
